@@ -1,0 +1,25 @@
+﻿node.exe : npm warn tar TAR_ENTRY_ERROR ENOENT: no such file or directory, open 'C:\Users\hakan\OneDrive\Masa├╝st├╝\afe
+t_nilufer_desktop\frontend\node_modules\eslint\lib\rules\wrap-regex.js'
+At C:\Program Files\nodejs\npm.ps1:29 char:3
++   & $NODE_EXE $NPM_CLI_JS $args
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (npm warn tar TA...\wrap-regex.js':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+npm warn tar TAR_ENTRY_ERROR ENOENT: no such file or directory, open 'C:\Users\hakan\OneDrive\Masa├╝st├╝\afet_nilufer_d
+esktop\frontend\node_modules\eslint\lib\rules\yield-star-spacing.js'
+npm warn tar TAR_ENTRY_ERROR ENOENT: no such file or directory, open 'C:\Users\hakan\OneDrive\Masa├╝st├╝\afet_nilufer_d
+esktop\frontend\node_modules\eslint\lib\rules\yoda.js'
+npm warn tar TAR_ENTRY_ERROR ENOENT: no such file or directory, open 'C:\Users\hakan\OneDrive\Masa├╝st├╝\afet_nilufer_d
+esktop\frontend\node_modules\eslint\lib\cli-engine\formatters\formatters-meta.json'
+npm warn tar TAR_ENTRY_ERROR ENOENT: no such file or directory, open 'C:\Users\hakan\OneDrive\Masa├╝st├╝\afet_nilufer_d
+esktop\frontend\node_modules\eslint\conf\replacements.json'
+npm warn tar TAR_ENTRY_ERROR ENOENT: no such file or directory, open 'C:\Users\hakan\OneDrive\Masa├╝st├╝\afet_nilufer_d
+esktop\frontend\node_modules\eslint\conf\rule-type-list.json'
+
+added 172 packages, and audited 173 packages in 4m
+
+49 packages are looking for funding
+  run `npm fund` for details
+
+found 0 vulnerabilities

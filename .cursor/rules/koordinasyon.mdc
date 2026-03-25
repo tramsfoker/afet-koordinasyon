@@ -1,0 +1,58 @@
+---
+description: Nilüfer Afet Koordinasyon Merkezi - masaüstü uygulama
+globs: "**/*"
+alwaysApply: true
+---
+
+# Proje Bağlamı
+Nilüfer Belediyesi afet koordinasyon merkezi masaüstü uygulaması.
+Bilgisayara USB ile bağlı Meshtastic cihaz üzerinden tüm saha ağını izler.
+Tamamen çevrimdışı çalışır (internet gerekmez).
+
+# Teknoloji Stack
+- Backend: Python 3.11+, FastAPI, meshtastic-python, WebSocket
+- Frontend: React (Vite), TypeScript, Tailwind CSS, Leaflet.js
+- DB: SQLite (yerel)
+- Harita: Leaflet.js + çevrimdışı .mbtiles tile sunucusu
+- İletişim: Backend ↔ Frontend arası WebSocket (gerçek zamanlı)
+
+# Renk Teması (Nilüfer Belediyesi)
+- Primary: #00979D (teal)
+- Primary Dark: #007A7F
+- Primary Light: #4DB8BD
+- Background: #F5F5F5
+- Surface: #FFFFFF
+- Text: #2D2D2D
+- Error/Acil: #D32F2F
+- Success: #388E3C
+- Warning: #FF9800
+
+# Klasör Yapısı
+nilufer-koordinasyon/
+├── backend/
+│   ├── main.py              # FastAPI sunucu + WebSocket
+│   ├── mesh_bridge.py       # meshtastic-python bağlantı katmanı
+│   ├── models.py            # SQLite modelleri
+│   ├── database.py          # DB bağlantısı
+│   └── requirements.txt
+├── frontend/
+│   ├── src/
+│   │   ├── App.tsx
+│   │   ├── components/
+│   │   ├── hooks/
+│   │   ├── types/
+│   │   └── pages/
+│   ├── public/
+│   │   └── tiles/           # çevrimdışı harita dosyaları
+│   ├── package.json
+│   └── vite.config.ts
+├── .cursor/rules/
+└── README.md
+
+# Kurallar
+- Tüm UI metinleri Türkçe
+- Tarih/saat formatı: DD.MM.YYYY HH:mm:ss
+- Harita varsayılan merkez: 40.22, 28.95 (Bursa/Nilüfer)
+- Tüm veriler SQLite'a loglanmalı (afet sonrası analiz için)
+- WebSocket ile gerçek zamanlı güncelleme (polling yok)
+- Hata durumlarında kullanıcıya açık Türkçe mesaj göster

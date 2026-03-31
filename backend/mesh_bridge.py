@@ -57,6 +57,10 @@ class MeshBridge:
         pub.subscribe(self._on_connection_established, "meshtastic.connection.established")
         pub.subscribe(self._on_connection_lost, "meshtastic.connection.lost")
         pub.subscribe(self._on_node_updated, "meshtastic.node.updated")
+        pub.subscribe(
+            self._on_receive_nodeinfo_packet,
+            "meshtastic.receive.data.NODEINFO_APP",
+        )
         self._subscribed = True
 
     def _unsubscribe_pub(self) -> None:
@@ -70,6 +74,10 @@ class MeshBridge:
             pub.unsubscribe(self._on_connection_established, "meshtastic.connection.established")
             pub.unsubscribe(self._on_connection_lost, "meshtastic.connection.lost")
             pub.unsubscribe(self._on_node_updated, "meshtastic.node.updated")
+            pub.unsubscribe(
+                self._on_receive_nodeinfo_packet,
+                "meshtastic.receive.data.NODEINFO_APP",
+            )
         except Exception as ex:
             logger.debug("pub.unsubscribe: %s", ex)
         self._subscribed = False
@@ -163,12 +171,18 @@ class MeshBridge:
         self._emit("node_update", payload)
         self._schedule_coro(self._merge_node_telemetry(payload))
 
+    def _on_receive_nodeinfo_packet(
+        self, packet: dict | None = None, interface=None, **_: Any
+    ) -> None:
+        """NODEINFO_APP (protobuf yolu); nodedb güncellemesi + user ile aynı işleme."""
+        if interface is not self.interface or packet is None:
+            return
+        self._handle_node_packet(packet)
+
     def _on_node_updated(self, node: dict | None = None, interface=None, **_: Any) -> None:
         if interface is not self.interface or not node:
             return
-        payload = self._node_dict_to_payload(node)
-        self._emit("node_update", payload)
-        self._schedule_coro(self._upsert_node_db(payload))
+        self._ingest_mesh_node_dict(node, None)
 
     def _on_connection_established(self, interface=None, **_: Any) -> None:
         if interface is not self.interface:
@@ -179,21 +193,37 @@ class MeshBridge:
         logger.info("Meshtastic bağlantısı kuruldu: %s", dev)
         self._emit(
             "connection_status",
-            {"connected": True, "device": str(dev) if dev else "serial"},
+            {
+                "connected": True,
+                "device": str(dev) if dev else "serial",
+                "my_node_id": self.get_my_node_id(),
+            },
         )
+        self._schedule_delayed_node_sync(interface)
 
     def _on_connection_lost(self, interface=None, **_: Any) -> None:
         if interface is not self.interface:
             return
         logger.warning("Meshtastic bağlantısı koptu.")
-        self._emit("connection_status", {"connected": False, "device": None})
+        self._emit(
+            "connection_status",
+            {"connected": False, "device": None, "my_node_id": None},
+        )
         with self._lock:
             self.interface = None
 
     def _handle_node_packet(self, packet: dict) -> None:
         decoded = packet.get("decoded") or {}
         user = decoded.get("user") or {}
-        node_id = user.get("id") or packet.get("fromId") or str(packet.get("from", ""))
+        raw_id = user.get("id")
+        if raw_id is None or (isinstance(raw_id, str) and not raw_id.strip()):
+            raw_id = packet.get("fromId")
+        if raw_id is None:
+            raw_id = packet.get("from")
+        node_id = str(raw_id).strip() if raw_id is not None else ""
+        if not node_id:
+            return
+        print(f"[NODE] {node_id} bulundu", flush=True)
         payload = {
             "node_id": node_id,
             "long_name": user.get("longName"),
@@ -217,9 +247,57 @@ class MeshBridge:
         self._emit("node_update", payload)
         self._schedule_coro(self._upsert_node_db(payload))
 
-    def _node_dict_to_payload(self, node: dict) -> dict[str, Any]:
+    def _ingest_mesh_node_dict(self, node: dict, map_key: str | None) -> None:
+        payload = self._node_dict_to_payload(node, map_key)
+        nid = str(payload.get("node_id") or "").strip()
+        if not nid:
+            return
+        print(f"[NODE] {nid} bulundu", flush=True)
+        self._emit("node_update", payload)
+        self._schedule_coro(self._upsert_node_db(payload))
+
+    def _sync_nodes_from_interface(self, interface: Any) -> None:
+        with self._lock:
+            if interface is not self.interface:
+                return
+            nodes_dict = getattr(interface, "nodes", None) or {}
+        n = len(nodes_dict)
+        print(f"[NODE] interface.nodes count={n}", flush=True)
+        if n == 0:
+            print("[NODE] uyari: interface.nodes bos (config/node indirimi bekleniyor olabilir)", flush=True)
+        for map_key, node in list(nodes_dict.items()):
+            if not isinstance(node, dict):
+                continue
+            mk = str(map_key) if map_key is not None else None
+            self._ingest_mesh_node_dict(node, mk)
+
+    def _schedule_delayed_node_sync(self, interface: Any) -> None:
+        """Radio node veritabanı dolana kadar birkaç kez dene."""
+
+        def run(delay: float) -> None:
+            time.sleep(delay)
+            self._sync_nodes_from_interface(interface)
+
+        for d in (0.5, 3.0, 8.0):
+            threading.Thread(
+                target=run,
+                args=(d,),
+                daemon=True,
+                name=f"mesh-sync-nodes-{d}",
+            ).start()
+
+    def _node_dict_to_payload(self, node: dict, map_key: str | None = None) -> dict[str, Any]:
         user = node.get("user") or {}
-        node_id = user.get("id") or str(node.get("num", ""))
+        num = node.get("num")
+        uid = user.get("id")
+        node_id = str(uid).strip() if uid is not None and str(uid).strip() else ""
+        if not node_id and map_key:
+            node_id = str(map_key).strip()
+        if not node_id and num is not None:
+            try:
+                node_id = f"!{int(num):08x}"
+            except (TypeError, ValueError):
+                node_id = str(num)
         pos = node.get("position") or {}
         lat, lon, alt = None, None, None
         if isinstance(pos, dict):
@@ -500,3 +578,15 @@ class MeshBridge:
             return MessageToDict(iface.myInfo)
         except Exception:
             return {"repr": repr(iface.myInfo)}
+
+    def get_my_node_id(self) -> str | None:
+        """Bu cihazın ağdaki node id'si (!xxxxxxxx), bağlı değilse None."""
+        with self._lock:
+            iface = self.interface
+        if not iface or not iface.myInfo:
+            return None
+        try:
+            num = int(iface.myInfo.my_node_num)
+        except (TypeError, ValueError, AttributeError):
+            return None
+        return f"!{num & 0xFFFFFFFF:08x}"

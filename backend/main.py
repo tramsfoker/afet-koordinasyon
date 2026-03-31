@@ -179,8 +179,9 @@ async def process_outbound_text(
 ) -> dict[str, Any]:
     """Önce status=sending ile yayınlar, RF dener, sonra sent/failed ile tekrar yayınlar."""
     emergency = is_emergency_text(text)
+    my_id = mesh.get_my_node_id() or "local"
     msg = Message(
-        from_node="local",
+        from_node=my_id,
         to_node=to,
         channel=channel,
         text=text,
@@ -193,11 +194,12 @@ async def process_outbound_text(
     await db.commit()
     await db.refresh(msg)
     md = _message_to_dict(msg)
-    evt: str = "emergency" if emergency else "message_received"
     out0 = dict(md)
     if emergency:
         out0["priority"] = "critical"
-    await ws_manager.broadcast({"type": evt, "data": out0})
+    # Giden normal mesajlar: message_sent; acil: emergency (alarm + sohbet güncellemesi)
+    evt0 = "emergency" if emergency else "message_sent"
+    await ws_manager.broadcast({"type": evt0, "data": out0})
 
     sent_radio = False
     radio_error: str | None = None
@@ -224,7 +226,8 @@ async def process_outbound_text(
         out2["priority"] = "critical"
     out2["radio_error"] = radio_error
     out2["sent_radio"] = sent_radio
-    await ws_manager.broadcast({"type": evt, "data": out2})
+    evt1 = "emergency" if emergency else "message_sent"
+    await ws_manager.broadcast({"type": evt1, "data": out2})
     return md2
 
 
@@ -251,22 +254,26 @@ async def put_node_display_name(
 ):
     n = await db.get(Node, node_id)
     if not n:
-        raise HTTPException(status_code=404, detail="Cihaz bulunamadı.")
+        n = Node(node_id=node_id, is_online=False)
+        db.add(n)
     n.full_name = body.name.strip()
     await db.commit()
     await db.refresh(n)
     return _node_to_dict(n)
 
 
+@app.put("/api/nodes/{node_id}/team")
 @app.patch("/api/nodes/{node_id}/team")
-async def patch_node_team(
+async def put_patch_node_team(
     node_id: str,
     body: NodeTeamBody,
     db: AsyncSession = Depends(get_db),
 ):
+    """Ekibimiz işareti; kayıt yoksa oluşturur (mesh henüz DB'ye yazmamış olabilir)."""
     n = await db.get(Node, node_id)
     if not n:
-        raise HTTPException(status_code=404, detail="Cihaz bulunamadı.")
+        n = Node(node_id=node_id, is_online=False)
+        db.add(n)
     n.is_team = body.is_team
     await db.commit()
     await db.refresh(n)
@@ -317,6 +324,7 @@ async def api_status(request: Request):
         "connected": connected,
         "device": str(dev) if dev else None,
         "my_info": my_info,
+        "my_node_id": mesh.get_my_node_id(),
         "detail": "Bağlı" if connected else "USB Meshtastic bekleniyor veya bağlı değil.",
     }
 
@@ -339,12 +347,13 @@ async def websocket_endpoint(websocket: WebSocket):
                 "data": {
                     "connected": connected,
                     "device": str(dev) if dev else None,
+                    "my_node_id": mesh.get_my_node_id(),
                 },
             }
         )
         while True:
             raw = await websocket.receive_text()
-            print("[WS] Mesaj alındı (ham):", raw, flush=True)
+            logger.debug("WebSocket ham metin alındı: %s", raw[:500] + ("…" if len(raw) > 500 else ""))
             try:
                 payload = json.loads(raw)
             except json.JSONDecodeError:
@@ -352,7 +361,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     {"type": "error", "data": {"message": "Geçersiz JSON."}}
                 )
                 continue
-            print("[WS] Mesaj alındı (parse):", payload, flush=True)
+            logger.debug("WebSocket JSON: %s", payload)
             msg_type = payload.get("type")
             if msg_type == "send_message":
                 data = payload.get("data") or {}
@@ -370,7 +379,10 @@ async def websocket_endpoint(websocket: WebSocket):
                     channel = int(data.get("channel", 0))
                 except (TypeError, ValueError):
                     channel = 0
-                    print("[WS] Uyarı: channel geçersiz, 0 kullanılıyor:", data.get("channel"), flush=True)
+                    logger.warning(
+                        "WebSocket channel geçersiz, 0 kullanılıyor: %s",
+                        data.get("channel"),
+                    )
                 async with AsyncSessionLocal() as db:
                     await process_outbound_text(
                         mesh, ws_manager, db, str(text), to, channel

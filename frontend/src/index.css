@@ -11,6 +11,11 @@
   font-family: inherit;
 }
 
+/* Katman kutusu diğer arayüz katmanlarının üstünde kalsın */
+.leaflet-top.leaflet-right .leaflet-control-layers {
+  z-index: 5000;
+}
+
 @keyframes emergency-pulse {
   0%,
   100% {

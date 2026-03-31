@@ -26,7 +26,8 @@ interface Props {
   onRequestLocation: (nodeId: string) => void
   onSendTemplate: (nodeId: string, text: string) => void
   onNodeRename: (nodeId: string, name: string) => Promise<void>
-  onNodeTeamChange: (nodeId: string, isTeam: boolean) => Promise<void>
+  onNodeTeamChange: (nodeId: string, isTeam: boolean) => Promise<boolean>
+  myNodeId?: string | null
 }
 
 export function Sidebar({
@@ -47,6 +48,7 @@ export function Sidebar({
   nowMs,
   onNodeRename,
   onNodeTeamChange,
+  myNodeId,
 }: Props) {
   const [q, setQ] = useState('')
   const selected = nodes.find((n) => n.nodeId === selectedId)
@@ -102,6 +104,7 @@ export function Sidebar({
           onSendTemplate={(text) => onSendTemplate(selected.nodeId, text)}
           onRename={(name) => onNodeRename(selected.nodeId, name)}
           onTeamChange={(isTeam) => onNodeTeamChange(selected.nodeId, isTeam)}
+          myNodeId={myNodeId}
         />
       ) : (
         <>

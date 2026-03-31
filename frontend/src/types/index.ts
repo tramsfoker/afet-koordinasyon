@@ -41,6 +41,7 @@ export interface ChatMessage {
 export type WebSocketMessageType =
   | 'node_update'
   | 'message_received'
+  | 'message_sent'
   | 'position_update'
   | 'emergency'
   | 'connection_status'

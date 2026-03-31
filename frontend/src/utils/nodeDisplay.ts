@@ -9,8 +9,19 @@ export function nodeDisplayLabel(
   return n.nodeId
 }
 
-export function displayNameForNodeId(nodes: MeshNode[], nodeId: string): string {
-  if (nodeId === 'local') return 'Merkez'
+export function displayNameForNodeId(
+  nodes: MeshNode[],
+  nodeId: string,
+  myNodeId?: string | null,
+): string {
+  const my = myNodeId?.trim() || null
+  if (nodeId === 'local' || (my && nodeId === my)) {
+    if (my) {
+      const self = nodes.find((x) => x.nodeId === my)
+      if (self) return nodeDisplayLabel(self)
+    }
+    return 'Merkez'
+  }
   const n = nodes.find((x) => x.nodeId === nodeId)
   return n ? nodeDisplayLabel(n) : nodeId
 }

@@ -19,8 +19,14 @@ import type {
   PositionSample,
   WebSocketMessage,
 } from '../types'
-import { mapApiMessage, mapApiNode } from '../utils/apiMap'
+import {
+  mapApiMessage,
+  mapApiNode,
+  meshNodeIdsEqual,
+  normalizeMeshNodeId,
+} from '../utils/apiMap'
 import { formatDateTimeTR } from '../utils/dateFormat'
+import { isEmergencyTextClient } from '../utils/emergencyText'
 import { displayNameForNodeId } from '../utils/nodeDisplay'
 import { isEffectivelyOnline } from '../utils/nodeOnline'
 import { buildMessageVolumeBuckets } from '../utils/statsUtils'
@@ -50,8 +56,12 @@ function mergeNode(prev: MeshNode, patch: Partial<MeshNode>): MeshNode {
   return { ...prev, ...patch, nodeId: prev.nodeId }
 }
 
-function wsMsgToChat(data: Record<string, unknown>): ChatMessage {
-  const from = String(data.from_node ?? data.fromNode ?? '')
+function wsMsgToChat(data: Record<string, unknown>, myNodeId: string | null): ChatMessage {
+  const from = String(data.from_node ?? data.fromNode ?? '').trim()
+  const my = myNodeId?.trim() || ''
+  const isMine =
+    normalizeMeshNodeId(from) === 'local' ||
+    (!!my && meshNodeIdsEqual(from, my))
   const rawSt = data.status != null ? String(data.status) : 'sent'
   const delivery: ChatMessage['deliveryStatus'] =
     rawSt === 'sending' || rawSt === 'sent' || rawSt === 'failed' ? rawSt : 'sent'
@@ -66,8 +76,8 @@ function wsMsgToChat(data: Record<string, unknown>): ChatMessage {
         ? data.timestamp
         : new Date().toISOString(),
     isEmergency: Boolean(data.is_emergency ?? data.isEmergency),
-    deliveryStatus: from === 'local' ? delivery : 'sent',
-    direction: from === 'local' ? 'out' : 'in',
+    deliveryStatus: isMine ? delivery : 'sent',
+    direction: isMine ? 'out' : 'in',
     radioError: data.radio_error != null ? String(data.radio_error) : null,
   }
 }
@@ -81,6 +91,27 @@ function mergeChatList(prev: ChatMessage[], cm: ChatMessage): ChatMessage[] {
   }
   if (prev.some((x) => x.id === cm.id && cm.id === 0)) return prev
   return [...prev, cm].slice(-500)
+}
+
+/** Sunucudan gelen gerçek id, optimistik (negatif id) satırıyla eşleşirse yer değiştirir */
+function mergeChatWithSent(prev: ChatMessage[], cm: ChatMessage): ChatMessage[] {
+  if (cm.direction === 'out' && cm.id > 0) {
+    const ti = prev.findIndex(
+      (x) =>
+        x.id < 0 &&
+        x.direction === 'out' &&
+        x.deliveryStatus === 'sending' &&
+        x.text === cm.text &&
+        x.toNode === cm.toNode &&
+        x.channel === cm.channel,
+    )
+    if (ti >= 0) {
+      const next = [...prev]
+      next[ti] = cm
+      return next
+    }
+  }
+  return mergeChatList(prev, cm)
 }
 
 function patchFromWsNode(data: Record<string, unknown>): Partial<MeshNode> & { nodeId: string } {
@@ -116,6 +147,8 @@ export default function Dashboard() {
   const [chatTarget, setChatTarget] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [chatError, setChatError] = useState<string | null>(null)
+  const [myNodeId, setMyNodeId] = useState<string | null>(null)
+  const myNodeIdRef = useRef<string | null>(null)
   const [trailByNode, setTrailByNode] = useState<Record<string, PositionSample[]>>({})
   const [emergencies, setEmergencies] = useState<EmergencyItem[]>([])
   const [flyTo, setFlyTo] = useState<MapFlyTarget | null>(null)
@@ -190,25 +223,31 @@ export default function Dashboard() {
     async (nodeId: string, isTeam: boolean) => {
       const enc = encodeURIComponent(nodeId)
       const r = await fetch(`/api/nodes/${enc}/team`, {
-        method: 'PATCH',
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ is_team: isTeam }),
       })
       if (!r.ok) throw new Error('Kayıt başarısız.')
-      patchNodeFromServer((await r.json()) as Record<string, unknown>)
+      const raw = (await r.json()) as Record<string, unknown>
+      patchNodeFromServer(raw)
+      return Boolean(raw.is_team)
     },
     [patchNodeFromServer],
   )
 
   const onWsMessage = useCallback(
     (msg: WebSocketMessage) => {
-      const resolveName = (id: string) => displayNameForNodeId(nodesRef.current, id)
+      const resolveName = (id: string) =>
+        displayNameForNodeId(nodesRef.current, id, myNodeIdRef.current)
       const d = msg.data as Record<string, unknown>
       switch (msg.type) {
         case 'connection_status': {
           const ok = Boolean(d.connected)
           setMeshConnected(ok)
           setMeshDevice(d.device != null ? String(d.device) : null)
+          const mid = d.my_node_id != null ? String(d.my_node_id) : null
+          myNodeIdRef.current = ok ? mid : null
+          setMyNodeId(ok ? mid : null)
           pushActivityLog(
             'connection',
             ok
@@ -273,12 +312,23 @@ export default function Dashboard() {
           console.warn('[WS FE] Sunucu hatası:', d)
           break
         }
+        case 'message_sent': {
+          const cm = wsMsgToChat(d, myNodeIdRef.current)
+          if (
+            cm.direction === 'out' &&
+            d.radio_error != null &&
+            String(d.radio_error).trim()
+          ) {
+            setChatError(String(d.radio_error))
+          } else if (cm.direction === 'out' && cm.deliveryStatus === 'sent') {
+            setChatError(null)
+          }
+          setMessages((m) => mergeChatWithSent(m, cm))
+          break
+        }
         case 'message_received':
         case 'emergency': {
-          const cm = wsMsgToChat(d)
-          if (String(d.from_node ?? '') === 'local' && d.radio_error != null) {
-            setChatError(String(d.radio_error))
-          }
+          const cm = wsMsgToChat(d, myNodeIdRef.current)
           const chLabel = cm.channel === 0 ? 'GENEL' : `Kanal ${cm.channel}`
           if (msg.type === 'emergency' || cm.isEmergency) {
             pushActivityLog('emergency', `🚨 SOS alındı: ${resolveName(cm.fromNode)}`)
@@ -288,10 +338,10 @@ export default function Dashboard() {
               `Yeni mesaj: ${chLabel} kanalında (${resolveName(cm.fromNode)})`,
             )
           }
-          setMessages((m) => mergeChatList(m, cm))
+          setMessages((m) => mergeChatWithSent(m, cm))
           if (
             (msg.type === 'emergency' || cm.isEmergency) &&
-            cm.fromNode !== 'local'
+            cm.direction !== 'out'
           ) {
             const nodeId = cm.fromNode || 'unknown'
             const ek = `${cm.id}-${cm.timestamp}`
@@ -321,16 +371,39 @@ export default function Dashboard() {
 
   const { wsConnected, sendJson } = useWebSocket({ onMessage: onWsMessage })
 
+  const pushOptimisticOutbound = useCallback(
+    (text: string, to: string | null, channel: number) => {
+      const from = myNodeIdRef.current || 'local'
+      const tempId = -Date.now()
+      const cm: ChatMessage = {
+        id: tempId,
+        fromNode: from,
+        toNode: to,
+        channel,
+        text,
+        timestamp: new Date().toISOString(),
+        isEmergency: isEmergencyTextClient(text),
+        deliveryStatus: 'sending',
+        direction: 'out',
+        radioError: null,
+      }
+      setMessages((m) => [...m, cm].slice(-500))
+    },
+    [],
+  )
+
   const retryMessage = useCallback(
     (m: ChatMessage) => {
       if (m.direction !== 'out') return
       setChatError(null)
+      setMessages((prev) => prev.filter((x) => x.id !== m.id))
+      pushOptimisticOutbound(m.text, m.toNode, m.channel)
       sendJson({
         type: 'send_message',
         data: { text: m.text, to: m.toNode, channel: m.channel },
       })
     },
-    [sendJson],
+    [sendJson, pushOptimisticOutbound],
   )
 
   useEffect(() => {
@@ -350,11 +423,20 @@ export default function Dashboard() {
     Promise.all([
       fetch('/api/nodes').then((r) => r.json()),
       fetch('/api/messages').then((r) => r.json()),
+      fetch('/api/status').then((r) => r.json()),
     ])
-      .then(([nraw, mraw]) => {
+      .then(([nraw, mraw, st]) => {
         if (cancelled) return
+        const mid =
+          st && typeof st === 'object' && (st as { my_node_id?: unknown }).my_node_id != null
+            ? String((st as { my_node_id: unknown }).my_node_id)
+            : null
+        myNodeIdRef.current = mid
+        setMyNodeId(mid)
         setNodes((nraw as Record<string, unknown>[]).map(mapApiNode))
-        const loaded = (mraw as Record<string, unknown>[]).map(mapApiMessage)
+        const loaded = (mraw as Record<string, unknown>[]).map((row) =>
+          mapApiMessage(row, mid),
+        )
         loaded.sort(
           (a, b) =>
             new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
@@ -374,10 +456,19 @@ export default function Dashboard() {
     const id = window.setInterval(() => {
       fetch('/api/status')
         .then((r) => r.json())
-        .then((s: { connected?: boolean; device?: string | null }) => {
-          setMeshConnected(Boolean(s.connected))
-          setMeshDevice(s.device ?? null)
-        })
+        .then(
+          (s: {
+            connected?: boolean
+            device?: string | null
+            my_node_id?: string | null
+          }) => {
+            setMeshConnected(Boolean(s.connected))
+            setMeshDevice(s.device ?? null)
+            const mid = s.my_node_id != null ? String(s.my_node_id) : null
+            myNodeIdRef.current = mid
+            setMyNodeId(mid)
+          },
+        )
         .catch(() => {})
     }, 10000)
     return () => clearInterval(id)
@@ -475,12 +566,13 @@ export default function Dashboard() {
     const text = draft.trim()
     if (!text) return
     setChatError(null)
+    pushOptimisticOutbound(text, chatTarget, 0)
     sendJson({
       type: 'send_message',
       data: { text, to: chatTarget, channel: 0 },
     })
     setDraft('')
-  }, [chatTarget, draft, sendJson])
+  }, [chatTarget, draft, sendJson, pushOptimisticOutbound])
 
   const sendBroadcast = useCallback(() => {
     const text = broadcastDraft.trim()
@@ -489,13 +581,14 @@ export default function Dashboard() {
       return
     }
     setBroadcastError(null)
+    pushOptimisticOutbound(text, null, 0)
     sendJson({
       type: 'send_message',
       data: { text, to: null, channel: 0 },
     })
     setBroadcastOpen(false)
     setBroadcastDraft('')
-  }, [broadcastDraft, sendJson])
+  }, [broadcastDraft, sendJson, pushOptimisticOutbound])
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-nilufer-bg text-nilufer-text">
@@ -542,10 +635,12 @@ export default function Dashboard() {
             setSelectedId(null)
           }}
           onRequestLocation={(nodeId) => {
+            const text = 'Lütfen güncel konumunuzu paylaşın.'
+            pushOptimisticOutbound(text, nodeId, 0)
             sendJson({
               type: 'send_message',
               data: {
-                text: 'Lütfen güncel konumunuzu paylaşın.',
+                text,
                 to: nodeId,
                 channel: 0,
               },
@@ -553,11 +648,13 @@ export default function Dashboard() {
           }}
           onSendTemplate={(nodeId, tpl) => {
             setChatTarget(nodeId)
+            pushOptimisticOutbound(tpl, nodeId, 0)
             sendJson({
               type: 'send_message',
               data: { text: tpl, to: nodeId, channel: 0 },
             })
           }}
+          myNodeId={myNodeId}
           onNodeRename={onNodeRename}
           onNodeTeamChange={onNodeTeamChange}
         />
@@ -610,6 +707,7 @@ export default function Dashboard() {
               <ChatPanel
                 embedded
                 nodes={nodes}
+                myNodeId={myNodeId}
                 messages={sortedMessages}
                 targetNodeId={chatTarget}
                 onTargetChange={setChatTarget}

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import type { MeshNode } from '../types'
 import { formatDateTimeTR } from '../utils/dateFormat'
 import { nodeDisplayLabel } from '../utils/nodeDisplay'
@@ -11,7 +11,7 @@ interface Props {
   onSelect: () => void
   nowMs: number
   onRename: (nodeId: string, name: string) => Promise<void>
-  onTeamChange: (nodeId: string, isTeam: boolean) => Promise<void>
+  onTeamChange: (nodeId: string, isTeam: boolean) => Promise<boolean>
 }
 
 function initials(n: MeshNode): string {
@@ -36,14 +36,19 @@ export function NodeCard({
   const [editingId, setEditingId] = useState(false)
   const [nameDraft, setNameDraft] = useState(node.fullName || '')
   const [saving, setSaving] = useState(false)
+  const [teamUi, setTeamUi] = useState(node.isTeam)
 
-  const startEdit = (e: React.MouseEvent) => {
+  useEffect(() => {
+    setTeamUi(node.isTeam)
+  }, [node.nodeId, node.isTeam])
+
+  const startEdit = (e: MouseEvent) => {
     e.stopPropagation()
     setNameDraft(node.fullName || '')
     setEditingId(true)
   }
 
-  const saveName = async (e?: React.MouseEvent) => {
+  const saveName = async (e?: MouseEvent) => {
     e?.stopPropagation()
     const t = nameDraft.trim()
     if (!t) return
@@ -56,11 +61,20 @@ export function NodeCard({
     }
   }
 
+  const onCardKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      onSelect()
+    }
+  }
+
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onSelect}
-      className={`flex w-full items-center gap-2 rounded-lg border p-2 text-left text-sm transition ${
+      onKeyDown={onCardKeyDown}
+      className={`flex w-full cursor-pointer items-center gap-2 rounded-lg border p-2 text-left text-sm transition focus:outline-none focus-visible:ring-2 focus-visible:ring-nilufer-primary ${
         selected ? 'ring-2 ring-nilufer-primary' : ''
       } ${
         emergency
@@ -119,12 +133,19 @@ export function NodeCard({
         >
           <input
             type="checkbox"
-            checked={node.isTeam}
-            onChange={(e) => void onTeamChange(node.nodeId, e.target.checked)}
+            checked={teamUi}
+            onChange={(e) => {
+              const v = e.target.checked
+              const revert = teamUi
+              setTeamUi(v)
+              void onTeamChange(node.nodeId, v)
+                .then((confirmed) => setTeamUi(confirmed))
+                .catch(() => setTeamUi(revert))
+            }}
           />
           Ekibimizden
         </label>
       </div>
-    </button>
+    </div>
   )
 }

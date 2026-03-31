@@ -2,6 +2,11 @@
 node_modules/
 frontend/node_modules/
 dist/
+# Çevrimdışı harita (çok büyük; clone sonrası: python backend/download_tiles.py)
+frontend/public/tiles/*
+!frontend/public/tiles/.gitkeep
+backend/maps/*.mbtiles
+backend/maps/*.mbtiles-journal
 *.db
 __pycache__/
 *.pyc

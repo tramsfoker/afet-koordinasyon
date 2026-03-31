@@ -27,14 +27,16 @@ TILES_ROOT = ROOT / "frontend" / "public" / "tiles"
 MAPS_DIR = ROOT / "backend" / "maps"
 MBTILES_PATH = MAPS_DIR / "nilufer.mbtiles"
 
-# Sınırlar (derece)
-NORTH = 40.30
-SOUTH = 40.15
-WEST = 28.85
-EAST = 29.10
+# Sınırlar (derece) — Nilüfer merkez (40.22, 28.95), yatay pencere (~16:9) için enlem boyundan geniş.
+# MapView.tsx içindeki MAX_BOUNDS ile uyumlu olmalı.
+NORTH = 40.32
+SOUTH = 40.10
+WEST = 28.75
+EAST = 29.15
 
-ZOOM_MIN = 10
-ZOOM_MAX = 16
+# OSM’e aşırı yük olmaması için çevrimdışı üst zoom 17; haritada 18–19 için Leaflet ölçekler (maxNativeZoom).
+ZOOM_MIN = 9
+ZOOM_MAX = 17
 
 DELAY_AFTER_DOWNLOAD_SEC = 0.5
 USER_AGENT = "NiluferAfetKoordinasyon/1.0"

@@ -19,7 +19,8 @@ interface Props {
   onRequestLocation: () => void
   onSendTemplate: (text: string) => void
   onRename: (name: string) => Promise<void>
-  onTeamChange: (isTeam: boolean) => Promise<void>
+  onTeamChange: (isTeam: boolean) => Promise<boolean>
+  myNodeId?: string | null
 }
 
 function initials(n: MeshNode): string {
@@ -43,14 +44,19 @@ export function NodeDetailPanel({
   onSendTemplate,
   onRename,
   onTeamChange,
+  myNodeId,
 }: Props) {
   const eff = isEffectivelyOnline(node, nowMs)
   const [nameDraft, setNameDraft] = useState(node.fullName || nodeDisplayLabel(node))
   const [savingName, setSavingName] = useState(false)
+  const [teamUi, setTeamUi] = useState(node.isTeam)
 
   useEffect(() => {
     setNameDraft(node.fullName || nodeDisplayLabel(node))
   }, [node.nodeId, node.fullName])
+  useEffect(() => {
+    setTeamUi(node.isTeam)
+  }, [node.nodeId, node.isTeam])
   const tone = roleTone(node.role)
   const bg = roleColorHex(tone)
   const dist =
@@ -91,8 +97,15 @@ export function NodeDetailPanel({
             <label className="flex items-center gap-1">
               <input
                 type="checkbox"
-                checked={node.isTeam}
-                onChange={(e) => void onTeamChange(e.target.checked)}
+                checked={teamUi}
+                onChange={(e) => {
+                  const v = e.target.checked
+                  const revert = teamUi
+                  setTeamUi(v)
+                  void onTeamChange(v)
+                    .then((confirmed) => setTeamUi(confirmed))
+                    .catch(() => setTeamUi(revert))
+                }}
               />
               Ekibimizden
             </label>
@@ -240,7 +253,7 @@ export function NodeDetailPanel({
             {related.map((m) => (
               <li key={m.id} className="rounded bg-white/80 px-2 py-1">
                 <span className="text-nilufer-text/60">
-                  {displayNameForNodeId(nodes, m.fromNode)}
+                  {displayNameForNodeId(nodes, m.fromNode, myNodeId)}
                   {m.direction === 'out' ? ' → ' : ' ← '}
                 </span>
                 <span className="line-clamp-2">{m.text}</span>

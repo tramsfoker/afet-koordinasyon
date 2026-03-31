@@ -34,7 +34,7 @@ export function ActivityLogPanel({ entries, messages, nodes }: Props) {
       const res = await fetch('/api/messages?limit=5000')
       if (res.ok) {
         const raw = (await res.json()) as Record<string, unknown>[]
-        rows = messagesInLastHours(raw.map(mapApiMessage), exportHours)
+        rows = messagesInLastHours(raw.map((r) => mapApiMessage(r)), exportHours)
       }
     } catch {
       /* yerel state */

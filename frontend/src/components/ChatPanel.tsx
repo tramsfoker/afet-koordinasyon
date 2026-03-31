@@ -3,8 +3,14 @@ import type { ChatMessage, MeshNode } from '../types'
 import { formatTimeTR } from '../utils/dateFormat'
 import { displayNameForNodeId } from '../utils/nodeDisplay'
 
+/**
+ * Sohbet listesi `Dashboard` içinde WebSocket ile dolar: `message_sent`, `message_received`, `emergency`.
+ * Kendi gönderimlerin `direction === 'out'` ile sağda gösterilir (REST + WS aynı `mapApiMessage` / `wsMsgToChat` mantığı).
+ */
 interface Props {
   nodes: MeshNode[]
+  /** Bu istasyonun RF node id'si; giden balonda isim çözümü için */
+  myNodeId?: string | null
   messages: ChatMessage[]
   targetNodeId: string | null
   onTargetChange: (id: string | null) => void
@@ -18,16 +24,23 @@ interface Props {
   embedded?: boolean
 }
 
-function statusIcon(m: ChatMessage): string {
-  if (m.direction !== 'out') return ''
-  if (m.deliveryStatus === 'sending') return '⏳ '
-  if (m.deliveryStatus === 'sent') return '✓ '
-  if (m.deliveryStatus === 'failed') return '❌ '
+function deliveryGlyph(m: ChatMessage): string {
+  if (m.deliveryStatus === 'sending') return '⏳'
+  if (m.deliveryStatus === 'sent') return '✓'
+  if (m.deliveryStatus === 'failed') return '❌'
+  return ''
+}
+
+function deliveryTitle(m: ChatMessage): string {
+  if (m.deliveryStatus === 'sending') return 'Gönderiliyor'
+  if (m.deliveryStatus === 'sent') return 'Gönderildi'
+  if (m.deliveryStatus === 'failed') return 'Gönderilemedi'
   return ''
 }
 
 export function ChatPanel({
   nodes,
+  myNodeId,
   messages,
   targetNodeId,
   onTargetChange,
@@ -60,7 +73,7 @@ export function ChatPanel({
           <option value="">Yayın (tüm saha)</option>
           {nodes.map((n) => (
             <option key={n.nodeId} value={n.nodeId}>
-              {displayNameForNodeId(nodes, n.nodeId)}
+              {displayNameForNodeId(nodes, n.nodeId, myNodeId)}
             </option>
           ))}
         </select>
@@ -69,37 +82,59 @@ export function ChatPanel({
         {messages.map((m) => {
           const outgoing = m.direction === 'out'
           const bubble = m.isEmergency
-            ? 'bg-red-100 text-red-900'
+            ? outgoing
+              ? 'ml-6 border border-red-300 bg-red-100 text-red-900'
+              : 'mr-6 border border-red-200 bg-red-50 text-red-900'
             : outgoing
-              ? 'ml-8 bg-nilufer-primary text-white'
-              : 'mr-8 bg-nilufer-bg text-nilufer-text'
+              ? 'ml-6 bg-[#00979D] text-white'
+              : 'mr-6 bg-neutral-200 text-nilufer-text'
+          const align = outgoing ? 'items-end text-right' : 'items-start text-left'
+          const metaCls = outgoing
+            ? m.isEmergency
+              ? 'text-red-900/70'
+              : 'text-white/75'
+            : 'text-nilufer-text/50'
+          const sender = displayNameForNodeId(nodes, m.fromNode, myNodeId)
+          const showStatus = outgoing && m.deliveryStatus != null
+          const g = deliveryGlyph(m)
           return (
-            <div
-              key={m.id}
-              className={`rounded-lg px-2 py-1.5 text-sm ${bubble} ${outgoing ? 'text-right' : 'text-left'}`}
-            >
-              <div className="font-medium">
-                {statusIcon(m)}
-                {outgoing
-                  ? 'Merkez'
-                  : displayNameForNodeId(nodes, m.fromNode)}
-              </div>
-              <div className="whitespace-pre-wrap break-words">{m.text}</div>
+            <div key={m.id} className={`flex flex-col ${align}`}>
               <div
-                className={`text-[10px] ${outgoing ? 'text-white/80' : 'text-nilufer-text/50'}`}
+                className={`relative max-w-[min(100%,20rem)] rounded-lg px-2.5 py-2 text-sm ${bubble} ${align}`}
               >
-                {formatTimeTR(m.timestamp)}
-                {m.radioError && outgoing ? ` · ${m.radioError}` : ''}
-              </div>
-              {outgoing && m.deliveryStatus === 'failed' && onRetry && (
-                <button
-                  type="button"
-                  className="mt-1 rounded border border-white/40 px-2 py-0.5 text-[11px] text-white hover:bg-white/10"
-                  onClick={() => onRetry(m)}
+                <div className="font-medium">{sender}</div>
+                <div className="whitespace-pre-wrap break-words">{m.text}</div>
+                <div
+                  className={`mt-1 flex w-full items-end justify-between gap-2 text-[10px] ${metaCls}`}
                 >
-                  Tekrar Dene
-                </button>
-              )}
+                  <span className="min-w-0">
+                    {formatTimeTR(m.timestamp)}
+                    {m.radioError && outgoing ? ` · ${m.radioError}` : ''}
+                  </span>
+                  {showStatus && g ? (
+                    <span
+                      className="shrink-0 text-sm leading-none"
+                      title={deliveryTitle(m)}
+                      aria-hidden
+                    >
+                      {g}
+                    </span>
+                  ) : null}
+                </div>
+                {outgoing && m.deliveryStatus === 'failed' && onRetry && (
+                  <button
+                    type="button"
+                    className={`mt-1.5 rounded border px-2 py-0.5 text-[11px] hover:opacity-90 ${
+                      m.isEmergency
+                        ? 'border-red-800/40 text-red-900'
+                        : 'border-white/50 text-white hover:bg-white/10'
+                    }`}
+                    onClick={() => onRetry(m)}
+                  >
+                    Tekrar Dene
+                  </button>
+                )}
+              </div>
             </div>
           )
         })}

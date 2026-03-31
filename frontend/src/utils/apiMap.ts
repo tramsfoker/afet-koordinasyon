@@ -1,5 +1,16 @@
 import type { ChatMessage, MeshNode } from '../types'
 
+/** Meshtastic !hex veya 'local'; karşılaştırma için küçük harf + ! öneki */
+export function normalizeMeshNodeId(id: string): string {
+  const s = id.trim().toLowerCase()
+  if (!s || s === 'local') return s || ''
+  return s.startsWith('!') ? s : `!${s}`
+}
+
+export function meshNodeIdsEqual(a: string, b: string): boolean {
+  return normalizeMeshNodeId(a) === normalizeMeshNodeId(b)
+}
+
 export function mapApiNode(r: Record<string, unknown>): MeshNode {
   return {
     nodeId: String(r.node_id ?? ''),
@@ -27,8 +38,15 @@ function parseDeliveryStatus(v: unknown): ChatMessage['deliveryStatus'] {
   return 'sent'
 }
 
-export function mapApiMessage(r: Record<string, unknown>): ChatMessage {
+export function mapApiMessage(
+  r: Record<string, unknown>,
+  myNodeId?: string | null,
+): ChatMessage {
   const from = String(r.from_node ?? '')
+  const my = myNodeId?.trim() || ''
+  const mine =
+    normalizeMeshNodeId(from) === 'local' ||
+    (!!my && meshNodeIdsEqual(from, my))
   const st = r.status != null ? parseDeliveryStatus(r.status) : 'sent'
   return {
     id: Number(r.id ?? 0),
@@ -38,8 +56,8 @@ export function mapApiMessage(r: Record<string, unknown>): ChatMessage {
     text: String(r.text ?? ''),
     timestamp: String(r.timestamp ?? ''),
     isEmergency: Boolean(r.is_emergency),
-    deliveryStatus: from === 'local' ? st : 'sent',
-    direction: from === 'local' ? 'out' : 'in',
+    deliveryStatus: mine ? st : 'sent',
+    direction: mine ? 'out' : 'in',
     radioError: r.radio_error != null ? String(r.radio_error) : null,
   }
 }
